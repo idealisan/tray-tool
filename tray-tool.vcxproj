@@ -120,6 +120,7 @@
   <ItemGroup>
     <ClCompile Include="src\main.cpp" />
     <ClCompile Include="src\Config.cpp" />
+    <ClCompile Include="src\FolderCache.cpp" />
     <ClCompile Include="src\IconUtils.cpp" />
     <ClCompile Include="src\MenuBuilder.cpp" />
     <ClCompile Include="src\SettingsDialog.cpp" />
@@ -127,6 +128,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\Config.h" />
+    <ClInclude Include="src\FolderCache.h" />
     <ClInclude Include="src\IconUtils.h" />
     <ClInclude Include="src\MenuBuilder.h" />
     <ClInclude Include="src\SettingsDialog.h" />

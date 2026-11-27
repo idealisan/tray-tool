@@ -1,5 +1,5 @@
 #include "MenuBuilder.h"
-#include "IconUtils.h"
+#include "FolderCache.h"
 
 #include <algorithm>
 #include <cwchar>
@@ -9,20 +9,8 @@
 namespace
 {
     constexpr int MAX_DEPTH = 8;
-    constexpr int MAX_ITEMS_PER_FOLDER = 150;
-    constexpr size_t MAX_LABEL = 80;
 
-    std::vector<MenuBuilder::Item> g_items;      // 索引 + 1 即命令 ID
-    std::vector<HBITMAP> g_bitmaps;
-
-    std::wstring JoinPath(const std::wstring& dir, const std::wstring& name)
-    {
-        if (dir.empty())
-            return name;
-        if (dir.back() == L'\\' || dir.back() == L'/')
-            return dir + name;
-        return dir + L"\\" + name;
-    }
+    std::vector<MenuBuilder::Item> g_items; // 索引 + 1 即命令 ID
 
     std::wstring LeafName(const std::wstring& path)
     {
@@ -50,19 +38,20 @@ namespace
 
     std::wstring Truncate(std::wstring label)
     {
-        if (label.size() > MAX_LABEL)
+        constexpr size_t maxLabel = 80;
+        if (label.size() > maxLabel)
         {
-            label.resize(MAX_LABEL - 1);
+            label.resize(maxLabel - 1);
             label += L"…";
         }
         return label;
     }
 
-    UINT AddItem(HMENU menu, const std::wstring& label, const std::wstring& path,
-                 MenuBuilder::Kind kind, bool isDirectory)
+    void AddItem(HMENU menu, const std::wstring& label, const std::wstring& path,
+                 MenuBuilder::Kind kind, HBITMAP bitmap)
     {
         if (g_items.size() >= 8000)
-            return 0; // 保留 8000 以上给固定菜单 ID
+            return; // 保留 8000 以上给固定菜单 ID
 
         const UINT id = static_cast<UINT>(g_items.size()) + 1;
         g_items.push_back({ path, kind });
@@ -80,14 +69,9 @@ namespace
         info.cch = static_cast<UINT>(text.size());
         InsertMenuItemW(menu, pos, TRUE, &info);
 
-        HBITMAP bitmap = IconUtils::CreateMenuBitmap(path, isDirectory);
+        // 位图由后台缓存持有，仅在此处借用，菜单销毁后不需要释放。
         if (bitmap)
-        {
-            g_bitmaps.push_back(bitmap);
             SetMenuItemBitmaps(menu, pos, MF_BYPOSITION, bitmap, bitmap);
-        }
-
-        return id;
     }
 
     void AddDisabled(HMENU menu, const std::wstring& label)
@@ -96,73 +80,26 @@ namespace
                     Truncate(EscapeLabel(label)).c_str());
     }
 
-    struct Entry
-    {
-        std::wstring name;
-        std::wstring path;
-        bool isDirectory;
-    };
-
-    std::vector<Entry> ListDirectory(const std::wstring& folder)
-    {
-        std::vector<Entry> entries;
-        const std::wstring pattern = JoinPath(folder, L"*");
-        WIN32_FIND_DATAW findData{};
-        HANDLE handle = FindFirstFileW(pattern.c_str(), &findData);
-        if (handle == INVALID_HANDLE_VALUE)
-            return entries;
-
-        do
-        {
-            if (wcscmp(findData.cFileName, L".") == 0 ||
-                wcscmp(findData.cFileName, L"..") == 0)
-                continue;
-
-            const bool isDir = (findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-            entries.push_back({ findData.cFileName, JoinPath(folder, findData.cFileName), isDir });
-        } while (FindNextFileW(handle, &findData));
-
-        FindClose(handle);
-
-        std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
-            if (a.isDirectory != b.isDirectory)
-                return a.isDirectory;
-            return CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE,
-                                  a.name.c_str(), -1, b.name.c_str(), -1) == CSTR_LESS_THAN;
-        });
-
-        return entries;
-    }
-
     HMENU BuildFolderMenu(const std::wstring& folder, int depth)
     {
         HMENU menu = CreatePopupMenu();
 
-        // 第一项固定为打开该文件夹本身，随后是目录内容。
-        AddItem(menu, L"打开此文件夹", folder, MenuBuilder::Kind::Open, true);
+        AddItem(menu, L"打开此文件夹", folder, MenuBuilder::Kind::Open, nullptr);
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
-        const auto entries = ListDirectory(folder);
-        if (entries.empty())
+        const FolderCache::Snapshot snapshot = FolderCache::Get(folder);
+        if (snapshot.entries.empty())
         {
-            AddDisabled(menu, L"（空文件夹或无法读取）");
+            AddDisabled(menu, L"（正在后台读取文件夹…）");
             return menu;
         }
 
-        int shown = 0;
-        for (const auto& entry : entries)
+        for (const auto& entry : snapshot.entries)
         {
-            if (shown >= MAX_ITEMS_PER_FOLDER)
-            {
-                AddDisabled(menu, L"（更多项目未显示）");
-                break;
-            }
-
             if (entry.isDirectory && depth < MAX_DEPTH)
             {
                 HMENU sub = BuildFolderMenu(entry.path, depth + 1);
-                AddItem(menu, entry.name, entry.path, MenuBuilder::Kind::Open, true);
-                // 把子菜单挂到刚插入的项上。
+                AddItem(menu, entry.name, entry.path, MenuBuilder::Kind::Open, entry.icon);
                 const int pos = GetMenuItemCount(menu) - 1;
                 MENUITEMINFOW info{};
                 info.cbSize = sizeof(info);
@@ -172,10 +109,8 @@ namespace
             }
             else
             {
-                AddItem(menu, entry.name, entry.path,
-                        MenuBuilder::Kind::Open, entry.isDirectory);
+                AddItem(menu, entry.name, entry.path, MenuBuilder::Kind::Open, entry.icon);
             }
-            ++shown;
         }
 
         return menu;
@@ -186,7 +121,6 @@ namespace MenuBuilder
 {
     HMENU Build(const std::vector<std::wstring>& folders)
     {
-        ReleaseBitmaps();
         g_items.clear();
 
         HMENU root = CreatePopupMenu();
@@ -200,7 +134,7 @@ namespace MenuBuilder
             for (const auto& folder : folders)
             {
                 HMENU sub = BuildFolderMenu(folder, 1);
-                AddItem(root, LeafName(folder), folder, Kind::Open, true);
+                AddItem(root, LeafName(folder), folder, Kind::Open, nullptr);
                 const int pos = GetMenuItemCount(root) - 1;
                 MENUITEMINFOW info{};
                 info.cbSize = sizeof(info);
@@ -226,8 +160,6 @@ namespace MenuBuilder
 
     void ReleaseBitmaps()
     {
-        for (HBITMAP bitmap : g_bitmaps)
-            DeleteObject(bitmap);
-        g_bitmaps.clear();
+        // 位图归后台缓存所有，此处无需释放。
     }
 }

@@ -26,5 +26,6 @@ namespace MenuBuilder
     // 由命令 ID 查表（ID 从 1 开始，0 表示无）。
     const Item* Find(UINT id);
 
+    // 保留接口兼容：位图现由后台缓存统一持有。
     void ReleaseBitmaps();
 }

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Config.h"
+#include "FolderCache.h"
 #include "MenuBuilder.h"
 #include "SettingsDialog.h"
 #include "ShellMenu.h"
@@ -26,6 +27,8 @@ namespace
     HWND g_hwnd = nullptr;
     HICON g_trayIcon = nullptr;
     bool g_ownsTrayIcon = false;
+    bool g_menuActive = false;
+    bool g_shellMenuActive = false;
 
     std::vector<std::wstring> g_folders;
 
@@ -78,6 +81,7 @@ namespace
         {
             g_folders = folders;
             Config::SaveFolders(g_folders);
+            FolderCache::SetFolders(g_folders); // 立即触发后台重建缓存
         }
     }
 
@@ -101,15 +105,38 @@ namespace
             ShellMenu::Open(g_hwnd, item->path);
     }
 
+    // 关键：弹出菜单前必须让拥有菜单的窗口真正进入前台，否则菜单会显示在
+    // 其他窗口后面，且模态循环无法被外部点击解除，导致托盘图标“失灵”。
+    void ActivateMenuOwner()
+    {
+        // 托盘小工具的标准做法：先把 owner 临时置顶并激活，菜单才会真正获得
+        // 前台输入，外部点击才能结束 TrackPopupMenuEx 的模态循环。
+        SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        SetForegroundWindow(g_hwnd);
+        BringWindowToTop(g_hwnd);
+    }
+
+    void DeactivateMenuOwner()
+    {
+        SetWindowPos(g_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+        ShowWindow(g_hwnd, SW_HIDE);
+    }
+
     void ShowContentMenu(POINT pt)
     {
+        if (g_menuActive)
+            return;
+        g_menuActive = true;
+
         HMENU menu = MenuBuilder::Build(g_folders);
-        SetForegroundWindow(g_hwnd);
+        ActivateMenuOwner();
 
         const UINT cmd = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
                                           pt.x, pt.y, g_hwnd, nullptr);
         DestroyMenu(menu);
         MenuBuilder::ReleaseBitmaps();
+        g_menuActive = false;
+        DeactivateMenuOwner();
 
         if (cmd != 0)
             DispatchCommand(cmd);
@@ -120,15 +147,21 @@ namespace
 
     void ShowPreferenceMenu(POINT pt)
     {
+        if (g_menuActive)
+            return;
+        g_menuActive = true;
+
         HMENU menu = CreatePopupMenu();
         AppendMenuW(menu, MF_STRING, IDM_SETTINGS, L"偏好设置...");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, IDM_EXIT, L"退出");
 
-        SetForegroundWindow(g_hwnd);
+        ActivateMenuOwner();
         const UINT cmd = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
                                           pt.x, pt.y, g_hwnd, nullptr);
         DestroyMenu(menu);
+        g_menuActive = false;
+        DeactivateMenuOwner();
 
         if (cmd != 0)
             DispatchCommand(cmd);
@@ -138,6 +171,10 @@ namespace
 
     void HandleMenuRightClick(WPARAM wParam, LPARAM lParam)
     {
+        // 系统右键菜单本身也会产生 WM_MENURBUTTONUP，避免递归弹出。
+        if (g_shellMenuActive)
+            return;
+
         const HMENU menu = reinterpret_cast<HMENU>(lParam);
         const int pos = static_cast<int>(wParam);
         const UINT id = GetMenuItemID(menu, pos);
@@ -149,9 +186,11 @@ namespace
         if (!item)
             return;
 
+        g_shellMenuActive = true;
         POINT pt{};
         GetCursorPos(&pt);
         ShellMenu::Show(g_hwnd, item->path, pt);
+        g_shellMenuActive = false;
     }
 
     LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
@@ -226,18 +265,25 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int)
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
     g_folders = Config::LoadFolders();
+    FolderCache::SetFolders(g_folders);
+    FolderCache::Start();
 
     if (!RegisterWindowClass())
     {
+        FolderCache::Stop();
         CoUninitialize();
         if (mutex) CloseHandle(mutex);
         return 1;
     }
 
-    g_hwnd = CreateWindowExW(0, L"TrayToolWindowClass", L"TrayTool", WS_POPUP,
-                             0, 0, 0, 0, nullptr, nullptr, hInst, nullptr);
+    // 创建一个 1x1、位于屏幕外的可见窗口：既能作为菜单 owner 获得前台权限，
+    // 又不会干扰用户。隐藏窗口无法可靠地 SetForegroundWindow，曾导致菜单
+    // 显示在其它窗口后面且模态循环卡死。
+    g_hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"TrayToolWindowClass", L"TrayTool", WS_POPUP,
+                             -100, -100, 1, 1, nullptr, nullptr, hInst, nullptr);
     if (!g_hwnd)
     {
+        FolderCache::Stop();
         CoUninitialize();
         if (mutex) CloseHandle(mutex);
         return 1;
@@ -252,6 +298,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int)
         DispatchMessageW(&msg);
     }
 
+    FolderCache::Stop();
     CoUninitialize();
     if (mutex) CloseHandle(mutex);
     return static_cast<int>(msg.wParam);

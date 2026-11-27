@@ -29,6 +29,9 @@
 - 系统右键菜单由 `IContextMenu::QueryContextMenu` + `InvokeCommand` 实现。
 - 单一实例：命名互斥量 `Local\TrayTool.SingleInstance`。
 - 配置存储：`%APPDATA%\TrayTool\folders.txt`，UTF-16LE（带 BOM），每行一个路径。
+- **后台缓存**：启动后由工作线程周期性（每 15 秒）扫描并缓存所有已配置文件夹的
+  目录结构与菜单位图；用户点击托盘图标时只读内存缓存，不做磁盘 I/O 或图标提取，
+  因此菜单弹出是即时的。修改文件夹列表后立即触发后台重建。
 - 健壮性：递归深度上限 8 层、每个文件夹菜单最多 150 项、路径名做 `&` 转义与截断。
 
 ## 构建
