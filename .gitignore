@@ -1,0 +1,22 @@
+# 构建产物与中间文件
+bin/
+tmp/
+obj/
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.exe
+*.dll
+
+# Visual Studio 用户文件
+.vs/
+*.user
+*.suo
+*.VC.db
+*.VC.VC.opendb
+
+# 系统文件
+Thumbs.db
+Desktop.ini
