@@ -24,14 +24,19 @@
 - 菜单使用原生 `CreatePopupMenu` / `InsertMenuItemW` / `TrackPopupMenuEx`，
   **不启用自绘**（不处理 `WM_MEASUREITEM` / `WM_DRAWITEM`），
   **不使用 Windows 11 新版菜单 API**。
-- 菜单项图标通过 `SetMenuItemBitmaps` 设置；图标由 `SHGetFileInfo` 取得，
-  并按 `GetMenuCheckMarkDimensions` 缩放到原生菜单位图尺寸。
+- 菜单项图标通过 `SetMenuItemBitmaps` 设置：直接复用资源管理器的**系统图像列表**
+  （`SHGFI_SYSICONINDEX` + `ImageList_Draw`），并按扩展名/目录类型缓存位图，
+  同类型文件共用一张位图，避免逐文件读取图标。
+- 原生菜单默认不支持鼠标滚轮；通过线程级 `WH_GETMESSAGE` 钩子把 `WM_MOUSEWHEEL`
+  转成等效的方向键消息，实现菜单滚动。
 - 系统右键菜单由 `IContextMenu::QueryContextMenu` + `InvokeCommand` 实现。
 - 单一实例：命名互斥量 `Local\TrayTool.SingleInstance`。
 - 配置存储：`%APPDATA%\TrayTool\folders.txt`，UTF-16LE（带 BOM），每行一个路径。
 - **后台缓存**：启动后由工作线程周期性（每 15 秒）扫描并缓存所有已配置文件夹的
   目录结构与菜单位图；用户点击托盘图标时只读内存缓存，不做磁盘 I/O 或图标提取，
   因此菜单弹出是即时的。修改文件夹列表后立即触发后台重建。
+  图标位图按类型缓存（复用系统图像列表），预热耗时约 0.3 秒（下载文件夹实测）。
+- 配置使用 Win32 文件 API 显式读写 UTF-16LE（带 BOM），中文路径不会乱码。
 - 健壮性：递归深度上限 8 层、每个文件夹菜单最多 150 项、路径名做 `&` 转义与截断。
 
 ## 构建

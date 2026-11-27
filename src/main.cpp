@@ -1,8 +1,10 @@
+#define NOMINMAX
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <objbase.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -29,8 +31,51 @@ namespace
     bool g_ownsTrayIcon = false;
     bool g_menuActive = false;
     bool g_shellMenuActive = false;
+    HHOOK g_wheelHook = nullptr;
 
     std::vector<std::wstring> g_folders;
+
+    // 原生菜单的模态循环不会自动处理鼠标滚轮。这里用线程级 WH_GETMESSAGE
+    // 钩子把 WM_MOUSEWHEEL 转成等效的方向键消息，菜单即可滚动。
+    LRESULT CALLBACK WheelHookProc(int code, WPARAM wParam, LPARAM lParam)
+    {
+        if (code >= 0 && wParam == HC_ACTION && g_menuActive)
+        {
+            auto* msg = reinterpret_cast<MSG*>(lParam);
+            if (msg->message == WM_MOUSEWHEEL)
+            {
+                const int delta = GET_WHEEL_DELTA_WPARAM(msg->wParam);
+                if (delta != 0)
+                {
+                    const WPARAM key = delta > 0 ? VK_UP : VK_DOWN;
+                    const int clicks = std::min(std::abs(delta) / WHEEL_DELTA, 3);
+                    for (int i = 0; i < std::max(clicks, 1); ++i)
+                    {
+                        PostMessage(msg->hwnd, WM_KEYDOWN, key, 0);
+                        PostMessage(msg->hwnd, WM_KEYUP, key, 0);
+                    }
+                }
+                return 1; // 吞掉滚轮消息，避免菜单同时滚动其它窗口
+            }
+        }
+        return CallNextHookEx(g_wheelHook, code, wParam, lParam);
+    }
+
+    void InstallWheelHook()
+    {
+        if (!g_wheelHook)
+            g_wheelHook = SetWindowsHookExW(WH_GETMESSAGE, WheelHookProc, nullptr,
+                                            GetCurrentThreadId());
+    }
+
+    void RemoveWheelHook()
+    {
+        if (g_wheelHook)
+        {
+            UnhookWindowsHookEx(g_wheelHook);
+            g_wheelHook = nullptr;
+        }
+    }
 
     NOTIFYICONDATAW MakeTrayData()
     {
@@ -290,6 +335,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int)
     }
 
     AddTrayIcon();
+    InstallWheelHook();
 
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0)
@@ -298,6 +344,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int)
         DispatchMessageW(&msg);
     }
 
+    RemoveWheelHook();
     FolderCache::Stop();
     CoUninitialize();
     if (mutex) CloseHandle(mutex);
