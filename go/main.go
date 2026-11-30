@@ -14,6 +14,7 @@ type app struct {
 	iconWorker *iconWorker
 	tray       *mygo.Tray
 	settings   *settingsUI
+	popup      *popupMenu
 }
 
 func main() {
@@ -56,26 +57,23 @@ func main() {
 		}
 		a.tray = tray
 
-		// Windows: left click fires OnClick and does NOT open a menu, right
-		// click fires OnRightClick and opens the menu if one is set. We install
-		// the wanted menu for each click, pop it up, then clear it so the next
-		// click is delivered to the handler again.
-		tray.OnClick(func() {
-			tray.SetMenu(buildContentMenu(a.cache, a.folders, a.icons,
-				func(path string) {
-					if err := mygo.Shell.OpenPath(path); err != nil {
-						log.Println("open:", err)
-					}
-				},
-			))
-			tray.PopUpMenu()
-			tray.SetMenu(nil)
-		})
+		// The content menu is a self-drawn native-UI flyout so it supports
+		// mouse-wheel scrolling, per-row context menus and drag & drop.
+		a.popup = newPopupMenu(a, tray)
+
+		// Windows: left click fires OnClick, right click fires OnRightClick
+		// and, if a menu is set, opens it. We never set a tray menu, so both
+		// clicks are delivered to our handlers.
+		tray.OnClick(func() { a.popup.Toggle() })
 		tray.OnRightClick(func() {
 			tray.SetMenu(buildPreferenceMenu(a.openSettings, mygo.App.Quit))
 			tray.PopUpMenu()
 			tray.SetMenu(nil)
 		})
+
+		// A tray icon alone does not keep an app alive; keep the app running
+		// when the flyout or settings window closes.
+		mygo.App.OnWindowAllClosed(func() {})
 	})
 
 	if err := mygo.App.Run(); err != nil {

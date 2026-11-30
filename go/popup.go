@@ -1,0 +1,151 @@
+package main
+
+import (
+	"path/filepath"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+// popupMenu is a self-drawn menu (mygo native UI) anchored to the tray icon.
+// It supports mouse-wheel scrolling, per-row context menus and dropping
+// folders from Explorer, none of which the native tray menu supports.
+type popupMenu struct {
+	win      *mygo.Window
+	app      *app
+	rows     []popupRow
+	current  string
+	selected int
+	list     ui.ListState
+}
+
+func newPopupMenu(a *app, tray *mygo.Tray) *popupMenu {
+	p := &popupMenu{app: a, selected: -1}
+	p.list.Selected = &p.selected
+	p.list.Key = func(i int) any { return p.rows[i].path }
+
+	p.win = mygo.NewFlyout(mygo.FlyoutOptions{
+		Tray:      tray,
+		Placement: mygo.PlacementBottom,
+		Gap:       6,
+		Width:     320,
+		Height:    420,
+		Focusable: true,
+		Hidden:    true,
+		Shadow:    true,
+		Content:   ui.View(p.view),
+	})
+	return p
+}
+
+func (p *popupMenu) Toggle() {
+	if p.win.IsVisible() {
+		p.win.Hide()
+		return
+	}
+	p.current = ""
+	p.refresh()
+	p.win.Show()
+	p.win.Focus()
+}
+
+func (p *popupMenu) refresh() {
+	p.rows = buildPopupRows(p.app.cache, p.app.folders, p.current)
+	p.selected = -1
+}
+
+func (p *popupMenu) navigate(path string) {
+	if path == "" || path == p.current {
+		return
+	}
+	// Clicking a file opens it; folders navigate into the menu.
+	isDir := false
+	for _, row := range p.rows {
+		if row.path == path {
+			isDir = row.isDir
+			break
+		}
+	}
+	if !isDir {
+		if err := mygo.Shell.OpenPath(path); err != nil {
+			logPrint("open:", err)
+		}
+		p.win.Hide()
+		return
+	}
+	p.current = path
+	p.refresh()
+}
+
+func (p *popupMenu) view(c *ui.Context) {
+	if c.Shortcut(0, ui.KeyEscape) {
+		p.win.Hide()
+	}
+	t := c.Theme()
+
+	ui.Column(c).Gap(4).Padding(6).Children(func() {
+		if p.current != "" {
+			ui.Text(c, p.current).TextColor(t.TextMuted).SingleLine()
+		}
+
+		list := ui.List(c, &p.list, len(p.rows)).Grow(1)
+		list.Rows(func(row ui.ListRow) {
+			item := p.rows[row.Index]
+			ui.Row(c).Height(30).PaddingX(8).Gap(8).
+				ContextMenu(func(m *ui.Menu) { p.contextMenu(m, item) }).
+				Children(func() {
+					name := item.name
+					if item.isDir {
+						name = "📁 " + name
+					} else {
+						name = "📄 " + name
+					}
+					ui.Text(c, name).Grow(1).SingleLine()
+				})
+		})
+		if p.selected >= 0 && p.selected < len(p.rows) {
+			// 单击选中文件夹即可进入；双击/回车打开文件或进入文件夹。
+			if list.Changed() && p.rows[p.selected].isDir {
+				p.navigate(p.rows[p.selected].path)
+			}
+			if list.Submitted() {
+				p.navigate(p.rows[p.selected].path)
+			}
+		}
+
+		// Dropping folders from Explorer onto the menu adds them.
+		dropZone := ui.Row(c).Height(28).PaddingX(8)
+		if dropZone.FileDragOver() {
+			dropZone.Background(t.Accent)
+		}
+		if files := dropZone.DroppedFiles(); files != nil {
+			p.app.addFolders(files)
+			p.current = ""
+			p.refresh()
+		}
+		ui.Text(c, "可将文件夹拖放到此处添加").TextColor(t.TextMuted)
+	})
+}
+
+func (p *popupMenu) contextMenu(m *ui.Menu, item popupRow) {
+	if m.Item("打开").Chosen() {
+		if err := mygo.Shell.OpenPath(item.path); err != nil {
+			logPrint("open:", err)
+		}
+	}
+	if m.Item("打开方式...").Chosen() {
+		if err := openWith(item.path); err != nil {
+			logPrint("open with:", err)
+		}
+	}
+	if m.Item("在文件夹中显示").Chosen() {
+		mygo.Shell.ShowItemInFolder(item.path)
+	}
+	if m.Item("复制路径").Chosen() {
+		mygo.Clipboard.WriteText(item.path)
+	}
+	m.Separator()
+	if m.Item("上级目录").Disabled(!item.isDir || item.path == p.current).Chosen() {
+		p.navigate(filepath.Dir(item.path))
+	}
+}
