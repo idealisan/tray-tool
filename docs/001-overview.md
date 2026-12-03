@@ -52,3 +52,5 @@ CGO_ENABLED=0 go build -ldflags="-H=windowsgui" -o ../bin/tray-tool.exe .
   自绘 Flyout 菜单（mygo 原生 UI），滚轮、右键菜单、拖放均可用。
 - 图标为纯文本 emoji 占位；系统图标缓存的 PNG 生成由后台逐步补全，后续版本接入。
 - 单个文件夹菜单最多显示 150 项。
+- 弹出菜单高度随条目数增长（上限 560 DIP），超出时列表用滚轮滚动；
+  `OnClose` 中被拦截并改为 `Hide`，避免 `Focusable` 关闭时销毁窗口导致再次点击无反应。

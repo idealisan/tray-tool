@@ -29,12 +29,20 @@ func newPopupMenu(a *app, tray *mygo.Tray) *popupMenu {
 		Tray:      tray,
 		Placement: mygo.PlacementBottom,
 		Gap:       6,
-		Width:     320,
-		Height:    420,
+		Width:     340,
+		Height:    200,
 		Focusable: true,
 		Hidden:    true,
 		Shadow:    true,
 		Content:   ui.View(p.view),
+	})
+
+	// Critical: a Focusable flyout closes itself on outside click / focus
+	// loss, and Close destroys the window. Prevent it and hide instead, so
+	// the next tray click can show it again.
+	p.win.OnClose(func(e *mygo.CloseEvent) {
+		e.PreventDefault()
+		p.win.Hide()
 	})
 	return p
 }
@@ -53,6 +61,17 @@ func (p *popupMenu) Toggle() {
 func (p *popupMenu) refresh() {
 	p.rows = buildPopupRows(p.app.cache, p.app.folders, p.current)
 	p.selected = -1
+
+	// Grow the window with the number of rows, up to a limit; beyond that
+	// the list scrolls with the wheel.
+	height := 70 + len(p.rows)*30
+	if height < 160 {
+		height = 160
+	}
+	if height > 560 {
+		height = 560
+	}
+	p.win.SetSize(340, height)
 }
 
 func (p *popupMenu) navigate(path string) {
@@ -84,7 +103,9 @@ func (p *popupMenu) view(c *ui.Context) {
 	}
 	t := c.Theme()
 
-	ui.Column(c).Gap(4).Padding(6).Children(func() {
+	// Fill gives the column the flyout's height, so Grow(1) on the list
+	// has a bounded height to scroll within.
+	ui.Column(c).Fill().Gap(4).Padding(6).Children(func() {
 		if p.current != "" {
 			ui.Text(c, p.current).TextColor(t.TextMuted).SingleLine()
 		}
