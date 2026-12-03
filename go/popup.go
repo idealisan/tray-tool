@@ -6,23 +6,18 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/transfer"
 )
 
 // popupMenu is a self-drawn menu (mygo native UI) anchored to the tray icon.
 type popupMenu struct {
-	win      *mygo.Window
-	app      *app
-	rows     []popupRow
-	current  string
-	selected int
-	list     ui.ListState
+	win     *mygo.Window
+	app     *app
+	rows    []popupRow
+	current string
 }
 
 func newPopupMenu(a *app, tray *mygo.Tray) *popupMenu {
-	p := &popupMenu{app: a, selected: -1}
-	p.list.Selected = &p.selected
-	p.list.Key = func(i int) any { return p.rows[i].path }
+	p := &popupMenu{app: a}
 
 	p.win = mygo.NewFlyout(mygo.FlyoutOptions{
 		Tray:      tray,
@@ -36,8 +31,6 @@ func newPopupMenu(a *app, tray *mygo.Tray) *popupMenu {
 		Content:   ui.View(p.view),
 	})
 
-	// A Focusable flyout closes itself on outside click; Close destroys the
-	// window, so prevent it and hide instead, keeping it reusable.
 	p.win.OnClose(func(e *mygo.CloseEvent) {
 		e.PreventDefault()
 		p.win.Hide()
@@ -56,7 +49,6 @@ func (p *popupMenu) Toggle() {
 	p.win.Focus()
 }
 
-// maxHeight returns the height available up to the top of the screen.
 func (p *popupMenu) maxHeight() int {
 	bounds := p.app.tray.Bounds()
 	if bounds.Y > 100 {
@@ -71,9 +63,7 @@ func (p *popupMenu) maxHeight() int {
 
 func (p *popupMenu) refresh() {
 	p.rows = buildPopupRows(p.app.cache, p.app.folders, p.current)
-	p.selected = -1
 
-	// Grow to fit the rows, up to the top of the screen (no smaller cap).
 	height := 80 + len(p.rows)*30
 	if height < 180 {
 		height = 180
@@ -92,26 +82,16 @@ func (p *popupMenu) goUp() {
 	p.refresh()
 }
 
-func (p *popupMenu) navigate(path string) {
-	if path == "" || path == p.current {
+func (p *popupMenu) openItem(path string, isDir bool) {
+	if isDir {
+		p.current = path
+		p.refresh()
 		return
 	}
-	isDir := false
-	for _, row := range p.rows {
-		if row.path == path {
-			isDir = row.isDir
-			break
-		}
+	if err := mygo.Shell.OpenPath(path); err != nil {
+		logPrint("open:", err)
 	}
-	if !isDir {
-		if err := mygo.Shell.OpenPath(path); err != nil {
-			logPrint("open:", err)
-		}
-		p.win.Hide()
-		return
-	}
-	p.current = path
-	p.refresh()
+	p.win.Hide()
 }
 
 func (p *popupMenu) view(c *ui.Context) {
@@ -121,51 +101,44 @@ func (p *popupMenu) view(c *ui.Context) {
 	t := c.Theme()
 
 	ui.Column(c).Fill().Gap(4).Padding(6).Children(func() {
-		// Fixed navigation header: no path, just a "back" button.
 		if ui.Button(c, "← 返回上一层").Disabled(p.current == "").Clicked() {
 			p.goUp()
 		}
 
-		list := ui.List(c, &p.list, len(p.rows)).Grow(1)
-		list.Rows(func(row ui.ListRow) {
-			item := p.rows[row.Index]
+		ui.List(c, nil, len(p.rows), func(i int) {
+			item := p.rows[i]
+			path := item.path
+			isDir := item.isDir
 
-			// A Button inside the row keeps primary clicks working even though
-			// the row itself is a drag source.
-			name := item.name
-			if item.isDir {
-				name = "📁 " + name
-			} else {
-				name = "📄 " + name
+			// One rectangle: icon on the left, text on the right.
+			row := ui.Row(c).Height(30).PaddingX(8).Gap(8)
+			if row.RightClicked() {
+				nativeContextMenuAsync(p.win.NativeHandle(), path)
 			}
-			button := ui.Button(c, "").Label(name).Grow(1)
-			if button.RightClicked() {
-				nativeContextMenuAsync(p.win.NativeHandle(), item.path)
+			if row.Clicked() {
+				p.openItem(path, isDir)
 			}
-			if button.Clicked() {
-				p.navigate(item.path)
-			}
-			// Drag this item out to other apps as a real file/folder (CF_HDROP).
-			if data, err := transfer.FileData(item.path); err == nil {
-				button.DragData(data)
-			}
-		})
+			row.Children(func() {
+				icon := "📄"
+				if isDir {
+					icon = "📁"
+				}
+				ui.Text(c, icon)
+				ui.Text(c, item.name).Grow(1).SingleLine()
+			})
+		}).Grow(1)
 
-		dropZone := ui.Row(c).Height(28).PaddingX(8)
-		if dropZone.FileDragOver() {
-			dropZone.Background(t.Accent)
-		}
-		if files := dropZone.DroppedFiles(); files != nil {
+		drop := ui.Row(c).Height(24).PaddingX(8)
+		if files := drop.DroppedFiles(); files != nil {
 			p.app.addFolders(files)
 			p.current = ""
 			p.refresh()
 		}
-		ui.Text(c, "可将文件夹拖放到此处添加").TextColor(t.TextMuted)
+		ui.Text(c, "拖放文件夹到此处添加").TextColor(t.TextMuted)
 
 		indexing, scanned, total, _ := p.app.cache.Status()
 		if indexing {
-			ui.Text(c, fmt.Sprintf("正在建立索引 %d/%d（列表边看边更新）", scanned, total)).
-				TextColor(t.TextMuted)
+			ui.Text(c, fmt.Sprintf("正在建立索引 %d/%d", scanned, total)).TextColor(t.TextMuted)
 		} else if total > 0 {
 			ui.Text(c, fmt.Sprintf("索引就绪 (%d)", total)).TextColor(t.TextMuted)
 		}
