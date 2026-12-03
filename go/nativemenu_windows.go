@@ -55,11 +55,11 @@ func comMethod(p uintptr, index int) uintptr {
 }
 
 func comCall(fn uintptr, args ...uintptr) uintptr {
-	var a1, a2, a3, a4, a5, a6, a7, a8, a9 uintptr
-	values := []uintptr{a1, a2, a3, a4, a5, a6, a7, a8, a9}
+	values := make([]uintptr, 9)
 	copy(values, args)
-	r, _, _ := syscall.Syscall9(fn, uintptr(len(args)), values[0], values[1], values[2],
-		values[3], values[4], values[5], values[6], values[7], values[8])
+	r, _, _ := syscall.Syscall9(fn, uintptr(len(args)),
+		values[0], values[1], values[2], values[3], values[4],
+		values[5], values[6], values[7], values[8])
 	return r
 }
 
@@ -84,15 +84,17 @@ func showNativeContextMenu(hwnd uintptr, path string) {
 	if r != 0 || desktop == 0 {
 		return
 	}
-	defer comCall(comMethod(desktop, 2)) // Release
+	defer comCall(comMethod(desktop, 2), desktop) // Release
 
 	var cm uintptr
-	hr := comCall(comMethod(desktop, 10), hwnd, 1, pidl,
+	// IShellFolder::GetUIObjectOf(this, hwnd, cidl, apidl, riid, reserved, ppv)
+	hr := comCall(comMethod(desktop, 10), desktop, hwnd, 1,
+		uintptr(unsafe.Pointer(&pidl)),
 		uintptr(unsafe.Pointer(&iidIContextMenu)), 0, uintptr(unsafe.Pointer(&cm)))
 	if hr != 0 || cm == 0 {
 		return
 	}
-	defer comCall(comMethod(cm, 2)) // Release
+	defer comCall(comMethod(cm, 2), cm) // Release
 
 	menu, _, _ := procCreatePopupMenu.Call()
 	if menu == 0 {
@@ -101,7 +103,7 @@ func showNativeContextMenu(hwnd uintptr, path string) {
 	defer procDestroyMenu.Call(menu)
 
 	// QueryContextMenu(hmenu, indexMenu=0, idCmdFirst=1, idCmdLast=0x7FFF, CMF_NORMAL)
-	hr = comCall(comMethod(cm, 3), menu, 0, 1, 0x7FFF, 0)
+	hr = comCall(comMethod(cm, 3), cm, menu, 0, 1, 0x7FFF, 0)
 	if hr>>16 != 0 { // HRESULT failure
 		return
 	}
@@ -129,7 +131,7 @@ func showNativeContextMenu(hwnd uintptr, path string) {
 		nShow:    1, // SW_SHOWNORMAL
 		ptInvoke: pt,
 	}
-	comCall(comMethod(cm, 4), uintptr(unsafe.Pointer(&info)))
+	comCall(comMethod(cm, 4), cm, uintptr(unsafe.Pointer(&info)))
 }
 
 // nativeContextMenuAsync defers the modal menu until after the current frame.

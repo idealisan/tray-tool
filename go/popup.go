@@ -129,39 +129,27 @@ func (p *popupMenu) view(c *ui.Context) {
 		list := ui.List(c, &p.list, len(p.rows)).Grow(1)
 		list.Rows(func(row ui.ListRow) {
 			item := p.rows[row.Index]
-			rowEl := ui.Row(c).Height(30).PaddingX(8).Gap(8)
 
-			// Native OS context menu (Explorer's own verbs).
-			if rowEl.RightClicked() {
+			// A Button inside the row keeps primary clicks working even though
+			// the row itself is a drag source.
+			name := item.name
+			if item.isDir {
+				name = "📁 " + name
+			} else {
+				name = "📄 " + name
+			}
+			button := ui.Button(c, "").Label(name).Grow(1)
+			if button.RightClicked() {
 				nativeContextMenuAsync(p.win.NativeHandle(), item.path)
 			}
-
+			if button.Clicked() {
+				p.navigate(item.path)
+			}
 			// Drag this item out to other apps as a real file/folder (CF_HDROP).
 			if data, err := transfer.FileData(item.path); err == nil {
-				rowEl = rowEl.DragData(data)
+				button.DragData(data)
 			}
-
-			rowEl.Children(func() {
-				name := item.name
-				if item.isDir {
-					name = "📁 " + name
-				} else {
-					name = "📄 " + name
-				}
-				ui.Text(c, name).Grow(1).SingleLine()
-				if item.isDir && item.count > 0 {
-					ui.Text(c, fmt.Sprintf("(%d)", item.count)).TextColor(t.TextMuted)
-				}
-			})
 		})
-		if p.selected >= 0 && p.selected < len(p.rows) {
-			if list.Changed() && p.rows[p.selected].isDir {
-				p.navigate(p.rows[p.selected].path)
-			}
-			if list.Submitted() {
-				p.navigate(p.rows[p.selected].path)
-			}
-		}
 
 		dropZone := ui.Row(c).Height(28).PaddingX(8)
 		if dropZone.FileDragOver() {
