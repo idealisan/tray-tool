@@ -66,6 +66,9 @@ func comCall(fn uintptr, args ...uintptr) uintptr {
 // showNativeContextMenu shows Explorer's own context menu for path at the
 // current pointer position, using IContextMenu through pure-Go COM calls.
 func showNativeContextMenu(hwnd uintptr, path string) {
+	// Never let a shell/COM failure take down the tray app.
+	defer func() { _ = recover() }()
+
 	name, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
 		return

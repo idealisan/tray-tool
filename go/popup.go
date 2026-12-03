@@ -14,6 +14,7 @@ type popupMenu struct {
 	rows    []popupRow
 	current string
 	stack   []string // folders visited before current, for going back
+	list    ui.ListState
 }
 
 func newPopupMenu(a *app, tray *mygo.Tray) *popupMenu {
@@ -111,13 +112,16 @@ func (p *popupMenu) view(c *ui.Context) {
 			p.goUp()
 		}
 
-		ui.List(c, nil, len(p.rows), func(i int) {
-			item := p.rows[i]
+		ui.List(c, &p.list, len(p.rows)).Grow(1).Rows(func(r ui.ListRow) {
+			item := p.rows[r.Index]
 			path := item.path
 			isDir := item.isDir
 
 			// One rectangle: icon on the left, text on the right.
 			row := ui.Row(c).Height(30).PaddingX(8).Gap(8)
+			if r.Hovered() {
+				row.Background(ui.RGBA(0, 0, 0, 24)) // 浅灰色悬停背景
+			}
 			if row.RightClicked() {
 				nativeContextMenuAsync(p.win.NativeHandle(), path)
 			}
@@ -132,7 +136,7 @@ func (p *popupMenu) view(c *ui.Context) {
 				ui.Text(c, icon)
 				ui.Text(c, item.name).Grow(1).SingleLine()
 			})
-		}).Grow(1)
+		})
 
 		drop := ui.Row(c).Height(24).PaddingX(8)
 		if files := drop.DroppedFiles(); files != nil {
