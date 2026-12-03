@@ -6,11 +6,10 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/transfer"
 )
 
 // popupMenu is a self-drawn menu (mygo native UI) anchored to the tray icon.
-// It supports mouse-wheel scrolling, per-row context menus and dropping
-// folders from Explorer, none of which the native tray menu supports.
 type popupMenu struct {
 	win      *mygo.Window
 	app      *app
@@ -37,9 +36,8 @@ func newPopupMenu(a *app, tray *mygo.Tray) *popupMenu {
 		Content:   ui.View(p.view),
 	})
 
-	// Critical: a Focusable flyout closes itself on outside click / focus
-	// loss, and Close destroys the window. Prevent it and hide instead, so
-	// the next tray click can show it again.
+	// A Focusable flyout closes itself on outside click; Close destroys the
+	// window, so prevent it and hide instead, keeping it reusable.
 	p.win.OnClose(func(e *mygo.CloseEvent) {
 		e.PreventDefault()
 		p.win.Hide()
@@ -58,27 +56,46 @@ func (p *popupMenu) Toggle() {
 	p.win.Focus()
 }
 
+// maxHeight returns the height available up to the top of the screen.
+func (p *popupMenu) maxHeight() int {
+	bounds := p.app.tray.Bounds()
+	if bounds.Y > 100 {
+		return bounds.Y - 12
+	}
+	displays := mygo.Screen.Displays()
+	if len(displays) > 0 {
+		return displays[0].WorkArea.Height - 40
+	}
+	return 800
+}
+
 func (p *popupMenu) refresh() {
 	p.rows = buildPopupRows(p.app.cache, p.app.folders, p.current)
 	p.selected = -1
 
-	// Grow the window with the number of rows, up to a limit; beyond that
-	// the list scrolls with the wheel.
-	height := 70 + len(p.rows)*30
-	if height < 160 {
-		height = 160
+	// Grow to fit the rows, up to the top of the screen (no smaller cap).
+	height := 80 + len(p.rows)*30
+	if height < 180 {
+		height = 180
 	}
-	if height > 560 {
-		height = 560
+	if top := p.maxHeight(); height > top {
+		height = top
 	}
 	p.win.SetSize(340, height)
+}
+
+func (p *popupMenu) goUp() {
+	if p.current == "" {
+		return
+	}
+	p.current = filepath.Dir(p.current)
+	p.refresh()
 }
 
 func (p *popupMenu) navigate(path string) {
 	if path == "" || path == p.current {
 		return
 	}
-	// Clicking a file opens it; folders navigate into the menu.
 	isDir := false
 	for _, row := range p.rows {
 		if row.path == path {
@@ -103,33 +120,41 @@ func (p *popupMenu) view(c *ui.Context) {
 	}
 	t := c.Theme()
 
-	// Fill gives the column the flyout's height, so Grow(1) on the list
-	// has a bounded height to scroll within.
 	ui.Column(c).Fill().Gap(4).Padding(6).Children(func() {
-		if p.current != "" {
-			ui.Text(c, p.current).TextColor(t.TextMuted).SingleLine()
+		// Fixed navigation header: no path, just a "back" button.
+		if ui.Button(c, "← 返回上一层").Disabled(p.current == "").Clicked() {
+			p.goUp()
 		}
 
 		list := ui.List(c, &p.list, len(p.rows)).Grow(1)
 		list.Rows(func(row ui.ListRow) {
 			item := p.rows[row.Index]
-			ui.Row(c).Height(30).PaddingX(8).Gap(8).
-				ContextMenu(func(m *ui.Menu) { p.contextMenu(m, item) }).
-				Children(func() {
-					name := item.name
-					if item.isDir {
-						name = "📁 " + name
-					} else {
-						name = "📄 " + name
-					}
-					ui.Text(c, name).Grow(1).SingleLine()
-					if item.isDir && item.count > 0 {
-						ui.Text(c, fmt.Sprintf("(%d)", item.count)).TextColor(t.TextMuted)
-					}
-				})
+			rowEl := ui.Row(c).Height(30).PaddingX(8).Gap(8)
+
+			// Native OS context menu (Explorer's own verbs).
+			if rowEl.RightClicked() {
+				nativeContextMenuAsync(p.win.NativeHandle(), item.path)
+			}
+
+			// Drag this item out to other apps as a real file/folder (CF_HDROP).
+			if data, err := transfer.FileData(item.path); err == nil {
+				rowEl = rowEl.DragData(data)
+			}
+
+			rowEl.Children(func() {
+				name := item.name
+				if item.isDir {
+					name = "📁 " + name
+				} else {
+					name = "📄 " + name
+				}
+				ui.Text(c, name).Grow(1).SingleLine()
+				if item.isDir && item.count > 0 {
+					ui.Text(c, fmt.Sprintf("(%d)", item.count)).TextColor(t.TextMuted)
+				}
+			})
 		})
 		if p.selected >= 0 && p.selected < len(p.rows) {
-			// 单击选中文件夹即可进入；双击/回车打开文件或进入文件夹。
 			if list.Changed() && p.rows[p.selected].isDir {
 				p.navigate(p.rows[p.selected].path)
 			}
@@ -138,7 +163,6 @@ func (p *popupMenu) view(c *ui.Context) {
 			}
 		}
 
-		// Dropping folders from Explorer onto the menu adds them.
 		dropZone := ui.Row(c).Height(28).PaddingX(8)
 		if dropZone.FileDragOver() {
 			dropZone.Background(t.Accent)
@@ -150,7 +174,6 @@ func (p *popupMenu) view(c *ui.Context) {
 		}
 		ui.Text(c, "可将文件夹拖放到此处添加").TextColor(t.TextMuted)
 
-		// Indexing status line, so the popup also tells the user progress.
 		indexing, scanned, total, _ := p.app.cache.Status()
 		if indexing {
 			ui.Text(c, fmt.Sprintf("正在建立索引 %d/%d（列表边看边更新）", scanned, total)).
@@ -159,27 +182,4 @@ func (p *popupMenu) view(c *ui.Context) {
 			ui.Text(c, fmt.Sprintf("索引就绪 (%d)", total)).TextColor(t.TextMuted)
 		}
 	})
-}
-
-func (p *popupMenu) contextMenu(m *ui.Menu, item popupRow) {
-	if m.Item("打开").Chosen() {
-		if err := mygo.Shell.OpenPath(item.path); err != nil {
-			logPrint("open:", err)
-		}
-	}
-	if m.Item("打开方式...").Chosen() {
-		if err := openWith(item.path); err != nil {
-			logPrint("open with:", err)
-		}
-	}
-	if m.Item("在文件夹中显示").Chosen() {
-		mygo.Shell.ShowItemInFolder(item.path)
-	}
-	if m.Item("复制路径").Chosen() {
-		mygo.Clipboard.WriteText(item.path)
-	}
-	m.Separator()
-	if m.Item("上级目录").Disabled(!item.isDir || item.path == p.current).Chosen() {
-		p.navigate(filepath.Dir(item.path))
-	}
 }

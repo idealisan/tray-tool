@@ -1,7 +1,6 @@
 package main
 
 import (
-	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -11,12 +10,12 @@ type popupRow struct {
 	name    string
 	path    string
 	isDir   bool
-	count   int // number of children (folders only for dirs)
+	count   int // number of child folders
 	hasKids bool
 }
 
 // buildPopupRows flattens the cached folder tree into rows for ui.List.
-// It only reads the in-memory cache.
+// Going up is a fixed header in the view, never a row in the list.
 func buildPopupRows(cache *folderCache, folders []string, current string) []popupRow {
 	var rows []popupRow
 
@@ -40,7 +39,6 @@ func buildPopupRows(cache *folderCache, folders []string, current string) []popu
 		return rows
 	}
 
-	rows = append(rows, popupRow{name: "..", path: filepath.Dir(current), isDir: true})
 	for _, e := range cache.Get(current) {
 		count := 0
 		if e.isDir {
