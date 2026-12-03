@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"path/filepath"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -14,6 +13,7 @@ type popupMenu struct {
 	app     *app
 	rows    []popupRow
 	current string
+	stack   []string // folders visited before current, for going back
 }
 
 func newPopupMenu(a *app, tray *mygo.Tray) *popupMenu {
@@ -44,6 +44,7 @@ func (p *popupMenu) Toggle() {
 		return
 	}
 	p.current = ""
+	p.stack = nil
 	p.refresh()
 	p.win.Show()
 	p.win.Focus()
@@ -75,15 +76,20 @@ func (p *popupMenu) refresh() {
 }
 
 func (p *popupMenu) goUp() {
-	if p.current == "" {
+	if len(p.stack) == 0 {
+		p.current = ""
+		p.refresh()
 		return
 	}
-	p.current = filepath.Dir(p.current)
+	last := len(p.stack) - 1
+	p.current = p.stack[last]
+	p.stack = p.stack[:last]
 	p.refresh()
 }
 
 func (p *popupMenu) openItem(path string, isDir bool) {
 	if isDir {
+		p.stack = append(p.stack, p.current)
 		p.current = path
 		p.refresh()
 		return
