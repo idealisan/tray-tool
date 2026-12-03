@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 
 	"github.com/egoist/mygo"
@@ -101,6 +102,9 @@ func (p *popupMenu) view(c *ui.Context) {
 						name = "📄 " + name
 					}
 					ui.Text(c, name).Grow(1).SingleLine()
+					if item.isDir && item.count > 0 {
+						ui.Text(c, fmt.Sprintf("(%d)", item.count)).TextColor(t.TextMuted)
+					}
 				})
 		})
 		if p.selected >= 0 && p.selected < len(p.rows) {
@@ -124,6 +128,15 @@ func (p *popupMenu) view(c *ui.Context) {
 			p.refresh()
 		}
 		ui.Text(c, "可将文件夹拖放到此处添加").TextColor(t.TextMuted)
+
+		// Indexing status line, so the popup also tells the user progress.
+		indexing, scanned, total, _ := p.app.cache.Status()
+		if indexing {
+			ui.Text(c, fmt.Sprintf("正在建立索引 %d/%d（列表边看边更新）", scanned, total)).
+				TextColor(t.TextMuted)
+		} else if total > 0 {
+			ui.Text(c, fmt.Sprintf("索引就绪 (%d)", total)).TextColor(t.TextMuted)
+		}
 	})
 }
 

@@ -11,21 +11,27 @@ type popupRow struct {
 	name    string
 	path    string
 	isDir   bool
-	depth   int
+	count   int // number of children (folders only for dirs)
 	hasKids bool
 }
 
 // buildPopupRows flattens the cached folder tree into rows for ui.List.
-// It only reads the in-memory cache. "up" rows let the user navigate back.
+// It only reads the in-memory cache.
 func buildPopupRows(cache *folderCache, folders []string, current string) []popupRow {
 	var rows []popupRow
 
 	if current == "" {
-		// Root: show configured folders first.
 		for _, folder := range folders {
+			entries := cache.Get(folder)
+			count := 0
+			for _, e := range entries {
+				if e.isDir {
+					count++
+				}
+			}
 			rows = append(rows, popupRow{
-				name: leafName(folder), path: folder, isDir: true, depth: 0,
-				hasKids: len(cache.Get(folder)) > 0,
+				name: leafName(folder), path: folder, isDir: true,
+				count: count, hasKids: count > 0,
 			})
 		}
 		sort.Slice(rows, func(i, j int) bool {
@@ -34,11 +40,19 @@ func buildPopupRows(cache *folderCache, folders []string, current string) []popu
 		return rows
 	}
 
-	rows = append(rows, popupRow{name: "..", path: filepath.Dir(current), isDir: true, depth: -1})
+	rows = append(rows, popupRow{name: "..", path: filepath.Dir(current), isDir: true})
 	for _, e := range cache.Get(current) {
+		count := 0
+		if e.isDir {
+			for _, child := range cache.Get(e.path) {
+				if child.isDir {
+					count++
+				}
+			}
+		}
 		rows = append(rows, popupRow{
-			name: e.name, path: e.path, isDir: e.isDir, depth: 0,
-			hasKids: e.isDir && len(cache.Get(e.path)) > 0,
+			name: e.name, path: e.path, isDir: e.isDir,
+			count: count, hasKids: e.isDir && count > 0,
 		})
 	}
 	return rows

@@ -11,8 +11,9 @@ type app struct {
 	folders    []string
 	cache      *folderCache
 	icons      *menuState
-	iconWorker *iconWorker
-	tray       *mygo.Tray
+	iconWorker   *iconWorker
+	tooltipWorker *tooltipWorker
+	tray         *mygo.Tray
 	settings   *settingsUI
 	popup      *popupMenu
 }
@@ -56,6 +57,7 @@ func main() {
 			return
 		}
 		a.tray = tray
+		a.tooltipWorker = newTooltipWorker(tray, a.cache, func() []string { return a.folders })
 
 		// The content menu is a self-drawn native-UI flyout so it supports
 		// mouse-wheel scrolling, per-row context menus and drag & drop.
